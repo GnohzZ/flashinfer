@@ -2,7 +2,7 @@
  "arch": "sm_120a",
  "binding": {
   "path": "cake_sm120_megamoe_binding.cu",
-  "sha256": "16a644216f3065f829317ee22dcf71309428862e142cb18cdac9f638e2fd1372"
+  "sha256": "ed1fe0836c28ccfe8e0208d8acfc30fc21349167ea3bf05d9a2281cad0b6c095"
  },
  "device": {
   "entry": "cake_sm120_megamoe_kernel.cuh",

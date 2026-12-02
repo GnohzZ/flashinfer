@@ -61,7 +61,10 @@ using tvm::ffi::TensorView;
 
 namespace {
 
-constexpr int kExpectedNcclVersion = 23007;  // NCCL 2.30.7 (Device API: LSA + GIN)
+// The NCCL release of the headers this binding is compiled against (2.30.7 or 2.31.2, see
+// SUPPORTED_NCCL_VERSION_INTEGERS in shim/cake_jit.py): the device code inlines that release's
+// Device API, so the loaded library (shared with torch's ProcessGroupNCCL) must be the same one.
+constexpr int kExpectedNcclVersion = NCCL_VERSION_CODE;
 constexpr int64_t kTensorMapBytes = 128;
 
 inline void CheckCuda(cudaError_t status, const char* operation) {
@@ -160,8 +163,8 @@ class TransportSession {
     int runtime_version = 0;
     CheckNccl(ncclGetVersion(&runtime_version), "ncclGetVersion");
     TVM_FFI_ICHECK(runtime_version == kExpectedNcclVersion)
-        << "Cake SM120 MegaMoE requires NCCL 2.30.7 (" << kExpectedNcclVersion << "), observed "
-        << runtime_version;
+        << "Cake SM120 MegaMoE is compiled against NCCL " << kExpectedNcclVersion
+        << " headers, the loaded library reports " << runtime_version;
     nccl_version_ = runtime_version;
 
     int current_device = -1;

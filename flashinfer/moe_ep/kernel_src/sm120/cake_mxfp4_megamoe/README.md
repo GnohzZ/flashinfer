@@ -229,12 +229,14 @@ division and remainder); nothing is `eval`-ed.
 
 ## Runtime requirements
 
-* NCCL **2.30.7** with the Device API on the EP communicator
+* NCCL **2.30.7** or **2.31.2** with the Device API on the EP communicator
   (`ncclCommQueryProperties(...).deviceApiSupport`); GIN is optional (an all-LSA table needs
-  none).  The binding fails closed on any other NCCL version: the device code inlines the
-  Device API of the headers it is compiled against, and only 2.30.7 is validated.  Headers and
-  library are found as `flashinfer/jit/comm.py` finds NCCL: `NCCL_HOME`, then the
-  `nvidia-nccl-cu13==2.30.7` wheel.
+  none).  The device code inlines the Device API of the headers it is compiled against, so the
+  binding fails closed unless the loaded library is the release of those headers, and the
+  headers must be one of `SUPPORTED_NCCL_VERSION_INTEGERS` (2.30.7, the generated and validated
+  release; 2.31.2, the NCCL of the SGLang cu13 nightly images, with the EFA GDA GIN backend
+  compiled out).  Headers and library are found as `flashinfer/jit/comm.py` finds NCCL:
+  `NCCL_HOME`, then the `nvidia-nccl-cu13` wheel.
 * CUDA 13 toolkit (`cuTensorMapEncodeTiled` via the driver entry point; `cuLaunchCooperativeKernel`;
   `-lcuda`).  The device build uses the compiler and headers of one release, found through
   `CUDA_HOME`.  All multi-GPU tests run with **13.0.88**.  The register grid above compiles
