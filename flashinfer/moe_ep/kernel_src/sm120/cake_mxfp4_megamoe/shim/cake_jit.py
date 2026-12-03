@@ -32,7 +32,7 @@ Two kinds of JIT modules are built from it, both ordinary :class:`JitSpec` objec
   kernel is a cooperative persistent kernel launched with ``cuLaunchCooperativeKernel``
   rather than a ``<<<>>>`` host stub.
 
-Both link NCCL 2.30.7 (Device API: LSA + GIN), found like ``flashinfer/jit/comm.py``
+Both link NCCL 2.30.7 or 2.31.2 (Device API: LSA + GIN), found like ``flashinfer/jit/comm.py``
 finds NCCL: ``NCCL_HOME``, then the ``nvidia-nccl`` wheel.
 """
 
@@ -90,6 +90,14 @@ _NVCC_FLAGS = (
     "-D_CCCL_ATOMIC_UNSAFE_AUTOMATIC_STORAGE",
 )
 EXPECTED_NCCL_VERSION_INTEGER = 23007  # NCCL 2.30.7: GIN device API
+# NCCL releases whose Device API (LSA + GIN) the closure compiles against: 2.30.7 (the release
+# it was generated and validated with) and 2.31.2 (the NCCL of the SGLang cu13 nightly images,
+# torch's nvidia-nccl-cu13 pin there).  The binding and the device modules are compiled against
+# the headers :func:`nccl_installation` finds; the binding checks at runtime that the loaded
+# library (shared with torch's ProcessGroupNCCL) is the same release.
+SUPPORTED_NCCL_VERSION_INTEGERS = (23007, 23102)
+# NCCL >= 2.31 adds the EFA GDA GIN backend, on by default (see _gin_backend_defines).
+_NCCL_EFA_GDA_VERSION_INTEGER = 23100
 # NCCL GIN backends a device module can be built for, keyed by name, with the session's
 # ``gin_type`` (``ncclGinType_t``) and the NCCL Device API macros that compile out the other
 # two.  Every GIN call otherwise inlines all three backends behind a runtime switch, which
@@ -127,7 +135,13 @@ def _gin_backend_defines(gin_backend: str) -> tuple[str, ...]:
         raise ValueError(
             f"unknown GIN backend {gin_backend!r}; expected one of {sorted(GIN_BACKENDS)}"
         )
-    return GIN_BACKENDS[gin_backend][1]
+    defines = GIN_BACKENDS[gin_backend][1]
+    version = _nccl_header_version_or_none()
+    if version is not None and version >= _NCCL_EFA_GDA_VERSION_INTEGER:
+        # One GIN backend per device module also with NCCL >= 2.31 headers, which compile the
+        # EFA GDA backend in by default.  2.30.7 builds keep their defines (and module names).
+        defines = (*defines, "-DNCCL_GIN_EFA_GDA_ENABLE=0")
+    return defines
 
 
 def _sha256(path: Path) -> str:
@@ -147,7 +161,7 @@ def _nccl_home() -> Path | None:
 
 
 def nccl_installation() -> tuple[Path, Path]:
-    """Locate NCCL 2.30.7 headers (``nccl.h`` + ``nccl_device.h``) and ``libnccl.so.2``.
+    """Locate NCCL 2.30.7 or 2.31.2 headers (``nccl.h`` + ``nccl_device.h``) and ``libnccl.so.2``.
 
     Search order (as ``flashinfer/jit/comm.py``): ``NCCL_HOME``, then the
     ``nvidia-nccl-cu13`` wheel (``nvidia/nccl``).
@@ -162,23 +176,43 @@ def nccl_installation() -> tuple[Path, Path]:
                 r"#define\s+NCCL_VERSION_CODE\s+(\d+)", header.read_text()
             )
             version = int(match.group(1)) if match else None
-            if version != EXPECTED_NCCL_VERSION_INTEGER:
+            if version not in SUPPORTED_NCCL_VERSION_INTEGERS:
                 raise RuntimeError(
-                    f"Cake SM120 MegaMoE requires NCCL {EXPECTED_NCCL_VERSION_INTEGER} "
-                    f"headers, {header} reports {version}"
+                    f"Cake SM120 MegaMoE requires NCCL headers of one of "
+                    f"{SUPPORTED_NCCL_VERSION_INTEGERS}, {header} reports {version}"
                 )
             for lib_dir in (root / "lib", root / "lib64"):
                 library = lib_dir / "libnccl.so.2"
                 if library.is_file():
                     return include.resolve(), library.resolve()
     raise RuntimeError(
-        "NCCL 2.30.7 development files (nccl.h, nccl_device.h, libnccl.so.2) were not found; "
-        "set NCCL_HOME or install nvidia-nccl-cu13==2.30.7"
+        "NCCL 2.30.7 or 2.31.2 development files (nccl.h, nccl_device.h, libnccl.so.2) were not "
+        "found; set NCCL_HOME or install nvidia-nccl-cu13==2.30.7 (or 2.31.2)"
     )
 
 
+def nccl_header_version() -> int:
+    """``NCCL_VERSION_CODE`` of the headers :func:`nccl_installation` finds (the binding and the
+    device modules are compiled against them; the loaded library must be the same release)."""
+
+    include, _ = nccl_installation()
+    match = re.search(
+        r"#define\s+NCCL_VERSION_CODE\s+(\d+)", (include / "nccl.h").read_text()
+    )
+    if match is None:
+        raise RuntimeError(f"{include / 'nccl.h'} defines no NCCL_VERSION_CODE")
+    return int(match.group(1))
+
+
+def _nccl_header_version_or_none() -> int | None:
+    try:
+        return nccl_header_version()
+    except (OSError, RuntimeError):
+        return None
+
+
 def cake_sm120_megamoe_available() -> bool:
-    """True when the sealed sources and NCCL 2.30.7 (headers + library) are present."""
+    """True when the sealed sources and NCCL 2.30.7 or 2.31.2 (headers + library) are present."""
 
     try:
         read_manifest()
@@ -393,7 +427,8 @@ def gen_cake_sm120_megamoe_kernel_module(
                 ),
                 "defines": defines,
                 "flags": _NVCC_FLAGS,
-                "nccl": EXPECTED_NCCL_VERSION_INTEGER,
+                "nccl": _nccl_header_version_or_none()
+                or EXPECTED_NCCL_VERSION_INTEGER,
             },
             sort_keys=True,
         ).encode()
@@ -503,9 +538,11 @@ def check_exact_sm120(device: Any = None) -> None:
 def _build_and_load() -> Any:
     module = gen_cake_sm120_megamoe_module().build_and_load()
     observed = int(module.nccl_runtime_version())
-    if observed != EXPECTED_NCCL_VERSION_INTEGER:
+    expected = nccl_header_version()
+    if observed != expected:
         raise RuntimeError(
-            f"Cake SM120 MegaMoE requires NCCL {EXPECTED_NCCL_VERSION_INTEGER}, the loaded library reports {observed}"
+            f"Cake SM120 MegaMoE is compiled against NCCL {expected} headers, the loaded library "
+            f"reports {observed}"
         )
     logger.info("Loaded Cake SM120 MegaMoE binding module")
     return module
@@ -524,6 +561,7 @@ __all__ = [
     "EXPECTED_NCCL_VERSION_INTEGER",
     "GIN_BACKENDS",
     "INSTANCE_NAMES",
+    "SUPPORTED_NCCL_VERSION_INTEGERS",
     "cake_sm120_megamoe_available",
     "check_exact_sm120",
     "cuobjdump_path",
@@ -535,6 +573,7 @@ __all__ = [
     "gen_cake_sm120_megamoe_module",
     "gin_backend_name",
     "load_cake_sm120_megamoe_module",
+    "nccl_header_version",
     "nccl_installation",
     "nvcc_version",
     "read_geometry",

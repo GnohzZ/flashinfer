@@ -198,6 +198,12 @@ exclude = [
   "src/*.cuh",
   "src/*.json",
 ]
+# The kernel_sched + dynamic-EPLB variant of that closure (MegaMoeConfig(kernel_sched=True)).
+"flashinfer.moe_ep.kernel_src.sm120.cake_mxfp4_megamoe_ks" = [
+  "src/*.cu",
+  "src/*.cuh",
+  "src/*.json",
+]
 # Generated SM100 BF16 rank-major mega-MoE CUDA bundle. The runtime validates
 # the manifest checksum before compiling the source on demand.
 "flashinfer.moe_ep.kernel_src.blackwell_bf16_rank_major" = [

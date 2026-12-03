@@ -1436,10 +1436,13 @@ class Sm120Mxfp4Mxfp8CakeMegaKernelBackend(MegaKernelBackend):
             raise RuntimeError(
                 f"{KERNEL_NAME}: the EP process group is not a ProcessGroupNCCL exposing _comm_ptr"
             )
+        from .cake_geometry import kernel_package
+
         version = tuple(int(v) for v in backend.get_runtime_nccl_version())
-        if version != (2, 30, 7):
+        code = version[0] * 10000 + version[1] * 100 + version[2]
+        if code not in kernel_package().SUPPORTED_NCCL_VERSION_INTEGERS:
             raise RuntimeError(
-                f"{KERNEL_NAME} requires NCCL 2.30.7, torch loaded {version}"
+                f"{KERNEL_NAME} requires NCCL 2.30.7 or 2.31.2, torch loaded {version}"
             )
         pointer = int(backend._comm_ptr())
         if pointer <= 0:
